@@ -324,3 +324,35 @@ Two designs were run. The first run updated the level once per past row, with `g
 | Demand, `aci_020_mean` (149 origins) | 0.809 | 0.688 | 0.604 | 1 386 216 | +10 161 [+959, +18 584] | 0.0 % | fails (2, 3) |
 
 Result: negative, production does not change. No candidate passes. The clip was not the cause: the level sat at it in 0.9 % (price) and 3.0 % (demand) of the states with the larger step and never otherwise. With the corrected update the price is practically production (`aci_005_mean`: coverage 0.841, worst quarter 0.738 against 0.742, pinball -0.12 with an interval around zero), and on the demand it is slightly worse (+3 136 and +10 161, intervals above zero); none improves the weak windows, which is what the method is for. The price band itself covers 0.848 on these dates, a little more than it promises, which is why `aci_005_mean` fails rule (1) by 0.001 and production itself would too; rule (2) fails for every candidate. A reading that the results do not prove but suggest: an outcome at a horizon of 8 to 14 days is known 8 to 14 days after the band was issued, so a level that follows the misses reacts after the episode that caused them. The weak windows were not identified in these files, so nothing here says they are regime changes. The live demand record, where the atypical week of 12 to 16 November lies, could not be replayed: the local database ends on 23 October.
+
+## The live range two weeks later: demand follows the temperature (2026-12-02)
+
+Observation, not an experiment: no decision rule, no candidate, production does not change. It continues the 19 November reading with the figures of 2 December. The live record (`forecast_log` against settled days) over the 28 days ending 27 November covers 61.5 % for demand and 68.0 % for the price (health endpoint, `liveRecord`, same definition as the alert: mean over target days of the share of forecasts inside P10-P90).
+
+Demand, 630 forecasts for 31 October to 27 November:
+
+| Horizon | Inside P10-P90 | Above P90 | Backtest (151 dates) |
+| --- | --- | --- | --- |
+| 1-3 days | 84.5 % | 15.5 % | 86.6 % |
+| 4-7 days | 66.1 % | 28.6 % | 79.0 % |
+| 8-14 days | 52.7 % | 45.7 % | 82.5 % |
+| 15-30 days | 41.5 % | 58.5 % | 79.7 % |
+
+By week of the target day the coverage went 100 %, 91 %, 52 %, 52 %, 31 %, and the P50 was 3 to 5 % low on most days from 10 November. The short horizons still work; the long ones do not, because they cannot know the weather of the coming weeks.
+
+Weather link (demand and mean temperature of the four cities against the same weekday of the previous year, weekly means):
+
+| Week | Demand (GWh/day) | Against 2025 | Temperature against 2025 | Rain (mm/day) |
+| --- | --- | --- | --- | --- |
+| 2-8 Nov | 237.9 | +0.9 % | 0.0 °C | 6.2 |
+| 9-15 Nov | 252.9 | +6.4 % | +1.6 °C | 1.2 |
+| 16-22 Nov | 250.5 | +6.4 % | +1.5 °C | 3.1 |
+| 23-29 Nov | 258.2 | +8.8 % | +2.5 °C | 2.6 |
+
+Over 2024 to 2026 the daily demand growth against the previous year correlates 0.61 with the temperature anomaly, about 2.6 points of growth per degree. An anomaly of 1.5 to 2.5 °C explains roughly 4 to 6 of the 6 to 9 points seen. It is a correlation: part may remain unexplained and the previous year is a reference with its own weather.
+
+Price: the same window shows two opposite regimes. Until 10 November the price was far below the P50 (270 to 440 COP/kWh against 410 to 550; 23 to 29 % of the days under P10) and from 16 November it rose to 620 to 893 and stayed above P90 (half of the forecasts). The model returns towards its usual level while the price moved to the extremes in turn.
+
+Is it unusual? Comparing with the 4-date windows of the dense backtest (a rough comparison: the windows are built differently), a coverage at or below the live one occurred in about 10 % of the price windows (0.68; the lowest was 0.55 in November 2024) and 7.5 % of the demand windows (0.615; the lowest was 0.48 in January 2024). It is the bad tail of what the backtest already showed.
+
+Conclusion: the evidence does not justify recalibrating either range, and the adaptive calibrations tested on 22 November did not help in the backtest. If the heat lasts, the window drops the easy first days and the demand coverage would approach 0.46 within one or two weeks, below the 0.55 of the alert; the Watchdog would then open its issue, which is the intended reading. The fix is an input, the forecast of the temperature and the rain, archived since late October and evaluated from 15 February 2027.
