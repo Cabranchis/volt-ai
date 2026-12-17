@@ -8,7 +8,12 @@ import pandas as pd
 import pytest
 
 from voltia.sources.oni import parse_oni
-from voltia.sources.openmeteo import FORECAST_DAYS, parse_forecast, parse_weather
+from voltia.sources.openmeteo import (
+    FORECAST_DAYS,
+    ForecastNotFinishedError,
+    parse_forecast,
+    parse_weather,
+)
 
 
 def test_parse_oni_uses_central_month(read_text: Callable[[str], str]) -> None:
@@ -123,3 +128,19 @@ def test_a_complete_forecast_is_kept() -> None:
     frame = parse_forecast(_forecast_payload(2, {}), ["a", "b"], date(2026, 11, 24))
     assert len(frame) == 2 * FORECAST_DAYS
     assert frame["lead_days"].max() == FORECAST_DAYS - 1
+
+
+def test_a_forecast_short_only_of_its_last_day_says_it_is_not_finished() -> None:
+    names = ["a", "b"]
+    holes = {(0, 15): "temp", (1, 15): "precip"}
+    with pytest.raises(ForecastNotFinishedError, match="lead days \\[15\\]"):
+        parse_forecast(_forecast_payload(2, holes), names, date(2026, 11, 24))
+    # a hole one day earlier is a real failure, not a wait
+    with pytest.raises(ValueError, match="missing values") as caught:
+        parse_forecast(_forecast_payload(2, {(0, 14): "temp"}), names, date(2026, 11, 24))
+    assert not isinstance(caught.value, ForecastNotFinishedError)
+    with pytest.raises(ValueError, match="missing values") as caught:
+        parse_forecast(
+            _forecast_payload(2, {(0, 14): "temp", (1, 15): "temp"}), names, date(2026, 11, 24)
+        )
+    assert not isinstance(caught.value, ForecastNotFinishedError)

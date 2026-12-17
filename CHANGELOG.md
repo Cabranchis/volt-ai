@@ -34,6 +34,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - A hydrology or price level that really changed is held back for 3 days and then accepted (it used to wait about a week).
 
 ### Fixed
+- A run no longer waits for every XM dataset when XM hangs: after two XM datasets in a row run out of time the rest of XM is skipped (the required ones are read first) and the datasets that do not use XM still run (the run is still reported as failed). On 2026-12-15 five datasets waited their whole budget and the run was cancelled at 45 minutes.
+- The weather forecast of the first hours of a Bogotá day, which Open-Meteo has not finished (only the last day is empty), is no longer reported as a failed dataset (an optional-dataset warning on the site and in the run): the run waits and a later run of the same date archives the complete forecast. From 07:00 Bogotá the same gap is an error. The archive keeps its rule of one complete forecast per date.
 - When the weather forecast is refused for missing values, the error now says how many location-days, which lead days and which locations. It failed in the first runs of the Bogota day on 2026-11-23 and 24 (09:04 and 06:14 UTC) and was complete in the later ones; no day was lost, because the first complete run of each day stores it.
 - Open-Meteo answering 503 or 429 for a minute no longer loses the day's weather: the client waits 2, 4, 8, 16 and 32 seconds over six attempts (it gave up after 15 seconds; on 2026-11-20 that left the weather of the day unloaded until the next run).
 - Pooled database connections are pinged and recycled, so Neon closing idle connections no longer breaks long backfills.

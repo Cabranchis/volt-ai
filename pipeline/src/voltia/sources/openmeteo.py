@@ -46,6 +46,18 @@ FORECAST_MODEL = "gfs_seamless"
 FORECAST_COLUMNS = ["issued", "location", "day", "lead_days", "precip_mm", "temp_c", "model"]
 
 
+class ForecastNotFinishedError(ValueError):
+    """Every missing value is in the last forecast day.
+
+    Open-Meteo builds that day from the model run of the day itself, and the day (in Bogota time)
+    is complete only some hours after the run is published. Until then the last day comes back
+    empty at every location. Observed: runs at 03:43, 04:50 and 05:07 Bogota time (2026-12-13 to
+    15) failed with only lead day 15 empty, and none of the 48 forecasts archived from 2026-10-26
+    to 2026-12-13 was first stored before 06:40 Bogota time (the earliest scheduled run is at
+    06:30). The exact hour the provider finishes the day is not known.
+    """
+
+
 def parse_forecast(
     payload: dict[str, Any] | list[dict[str, Any]], names: list[str], issued: date
 ) -> pd.DataFrame:
@@ -86,7 +98,8 @@ def parse_forecast(
         # (2026-11-23 and 24) while the later ones of the same day were complete.
         where = ", ".join(sorted(set(holes["location"])))
         leads = sorted({int(v) for v in holes["lead_days"]})
-        raise ValueError(
+        error = ForecastNotFinishedError if leads == [FORECAST_DAYS - 1] else ValueError
+        raise error(
             f"the forecast has missing values: {len(holes)} of {len(stacked)} location-days, "
             f"lead days {leads}, locations {where}"
         )

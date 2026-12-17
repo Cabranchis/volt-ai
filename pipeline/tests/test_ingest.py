@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -17,7 +17,9 @@ from sqlalchemy import Engine
 from voltia import db
 from voltia.config import Settings
 from voltia.ingest import (
+    BOGOTA,
     MIX_CATEGORIES,
+    OPTIONAL_DATASETS,
     STEP_GUARDS,
     XM_CONTRACT_DAILY,
     XM_CONTRACT_HOURLY,
@@ -29,6 +31,7 @@ from voltia.ingest import (
     XM_SPILL_METRIC,
     Batch,
     Clients,
+    Result,
     fetch_xm_daily,
     fetch_xm_market,
     fetch_xm_mix,
@@ -42,7 +45,7 @@ from voltia.ingest import (
 from voltia.schemas import DAILY_BOUNDS
 from voltia.sources.oni import ONI_URL, OniClient
 from voltia.sources.openmeteo import FORECAST_URL, OpenMeteoClient
-from voltia.sources.xm import XMClient, XMTransientError
+from voltia.sources.xm import XMBudgetExceededError, XMClient, XMTransientError
 
 BASE = "https://servapibi.xm.com.co"
 DEMAND_KWH = 248.0e6  # matches the recorded generation of 2026-10-20
@@ -112,7 +115,7 @@ def _daily_payload(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json={"Items": items})
 
 
-MOCK = {"forecast_first": TODAY}
+MOCK: dict[str, Any] = {"forecast_first": TODAY, "last_day_empty": False}
 
 
 def _weather_payload(request: httpx.Request) -> httpx.Response:
@@ -123,13 +126,11 @@ def _weather_payload(request: httpx.Request) -> httpx.Response:
     else:
         count, first = 3, SINCE
     days = [(first + timedelta(days=i)).isoformat() for i in range(count)]
-    place = {
-        "daily": {
-            "time": days,
-            "temperature_2m_mean": [18.0 + i for i in range(count)],
-            "precipitation_sum": [float(i % 5) for i in range(count)],
-        }
-    }
+    temp: list[float | None] = [18.0 + i for i in range(count)]
+    rain: list[float | None] = [float(i % 5) for i in range(count)]
+    if count == 16 and MOCK["last_day_empty"]:
+        temp[-1] = rain[-1] = None  # Open-Meteo has not finished the last day yet
+    place = {"daily": {"time": days, "temperature_2m_mean": temp, "precipitation_sum": rain}}
     return httpx.Response(200, json=[place] * places)
 
 
@@ -374,6 +375,55 @@ def test_an_incomplete_weather_forecast_is_refused_and_stores_nothing(
     monkeypatch.setitem(MOCK, "forecast_first", TODAY - timedelta(days=1))
     [result] = run_all(engine, clients, settings, SINCE, TODAY, False, ["weather_forecast"])
     assert not result.ok
+    assert db.table_counts(engine, ["weather_forecast_log"]) == {"weather_forecast_log": 0}
+
+
+def _bogota_at(monkeypatch: pytest.MonkeyPatch, hour: int) -> None:
+    fixed = datetime(2026, 10, 22, hour, 30, tzinfo=BOGOTA)
+    monkeypatch.setattr("voltia.ingest._bogota_now", lambda: fixed)
+
+
+def test_a_forecast_without_its_last_day_waits_in_the_first_hours_of_the_day(
+    monkeypatch: pytest.MonkeyPatch,
+    mocked_apis: respx.MockRouter,
+    engine: Engine,
+    clients: Clients,
+    settings: Settings,
+) -> None:
+    monkeypatch.setitem(MOCK, "last_day_empty", True)
+    _bogota_at(monkeypatch, 3)
+    db.log_ingest(engine, "weather_forecast", TODAY - timedelta(days=1), "ok", "seed")
+    [result] = run_all(engine, clients, settings, SINCE, TODAY, False, ["weather_forecast"])
+    with engine.connect() as conn:
+        status, last_day, detail = conn.exec_driver_sql(
+            "SELECT status, last_day, detail FROM ingest_log WHERE dataset = 'weather_forecast'"
+        ).one()
+    assert (status, str(last_day)[:10]) == ("ok", str(TODAY - timedelta(days=1)))
+    assert detail.startswith("waiting")
+    assert result.ok  # not a failed dataset: no error is recorded
+    assert result.rows == 0
+    assert result.detail.startswith("waiting")
+    assert db.table_counts(engine, ["weather_forecast_log"]) == {"weather_forecast_log": 0}
+    # the later run of the same date finds it complete and stores the whole unit
+    monkeypatch.setitem(MOCK, "last_day_empty", False)
+    _bogota_at(monkeypatch, 12)
+    [later] = run_all(engine, clients, settings, SINCE, TODAY, False, ["weather_forecast"])
+    assert later.ok
+    assert db.table_counts(engine, ["weather_forecast_log"]) == {"weather_forecast_log": 9 * 16}
+
+
+def test_a_forecast_without_its_last_day_fails_once_the_morning_has_passed(
+    monkeypatch: pytest.MonkeyPatch,
+    mocked_apis: respx.MockRouter,
+    engine: Engine,
+    clients: Clients,
+    settings: Settings,
+) -> None:
+    monkeypatch.setitem(MOCK, "last_day_empty", True)
+    _bogota_at(monkeypatch, 9)
+    [result] = run_all(engine, clients, settings, SINCE, TODAY, False, ["weather_forecast"])
+    assert not result.ok
+    assert "missing values" in result.detail
     assert db.table_counts(engine, ["weather_forecast_log"]) == {"weather_forecast_log": 0}
 
 
@@ -818,3 +868,97 @@ def test_a_partly_published_mix_day_is_dropped(settings: Settings) -> None:
     daily = fetch_xm_mix(clients, settings, SINCE, TODAY, TODAY).daily
     assert daily["day"].unique().tolist() == [pd.Timestamp("2026-10-19")]
     assert len(daily) == len(MIX_CATEGORIES)
+
+
+class _HangingXM(_XMStub):
+    """An XM that never answers within the dataset's time."""
+
+    calls = 0
+
+    def __getattr__(self, name: str) -> Any:
+        def hang(*args: Any, **kwargs: Any) -> Any:
+            type(self).calls += 1
+            raise XMBudgetExceededError("hourly: the time for this dataset is used up (timed out)")
+
+        return hang
+
+
+def test_after_two_xm_datasets_time_out_the_rest_of_xm_is_skipped(
+    mocked_apis: respx.MockRouter, engine: Engine, settings: Settings
+) -> None:
+    _HangingXM.calls = 0
+    for name in ("xm_daily", "xm_price", "xm_market", "xm_regional"):
+        db.log_ingest(engine, name, TODAY - timedelta(days=3), "ok", "seed")
+    clients = Clients(_HangingXM(), OpenMeteoClient(), OniClient())  # type: ignore[arg-type]
+    names = ["xm_daily", "xm_price", "xm_market", "xm_regional", "weather"]
+    results = run_all(engine, clients, settings, SINCE, TODAY, False, names)
+    by_name = {r.dataset: r for r in results}
+    assert [by_name[n].ok for n in names] == [False, False, False, False, True]
+    assert "skipped" in by_name["xm_market"].detail
+    assert "skipped" in by_name["xm_regional"].detail
+    assert _HangingXM.calls == 2  # only the first two datasets asked XM
+    # the skipped ones are recorded as failed, with the last good day kept, and read as XM down
+    with engine.connect() as conn:
+        row = conn.exec_driver_sql(
+            "SELECT status, detail, last_day FROM ingest_log WHERE dataset = 'xm_regional'"
+        ).one()
+    assert row[0] == "error"
+    assert "timed out" in row[1]
+    assert str(row[2]).startswith("2026-10-19")
+    assert by_name["weather"].ok  # the datasets that do not use XM still run
+
+
+def _scripted(monkeypatch: pytest.MonkeyPatch, timing_out: set[str]) -> list[str]:
+    """Replace the real run of one dataset by a scripted outcome; return the names run, in order."""
+    ran: list[str] = []
+
+    def fake(_e: Engine, _c: Clients, _s: Settings, name: str, *_a: object) -> Result:
+        ran.append(name)
+        if name in timing_out:
+            return Result(name, False, 0, None, "XMBudgetExceededError: ... (timed out)")
+        return Result(name, True, 1, TODAY, "ok")
+
+    monkeypatch.setattr("voltia.ingest.run_dataset", fake)
+    return ran
+
+
+def test_a_timeout_does_not_count_when_a_dataset_answers_in_between(
+    monkeypatch: pytest.MonkeyPatch, engine: Engine, clients: Clients, settings: Settings
+) -> None:
+    names = ["xm_daily", "xm_price", "xm_generation", "xm_mix", "xm_market"]
+    ran = _scripted(monkeypatch, {"xm_daily", "xm_generation", "xm_mix"})
+    results = run_all(engine, clients, settings, SINCE, TODAY, False, names)
+    # daily times out (1), price answers (0), generation and mix time out (2): market is skipped
+    assert ran == names[:4]
+    assert "skipped" in results[-1].detail
+    assert not any("skipped" in r.detail for r in results[:-1])
+
+
+def test_a_single_xm_timeout_skips_nothing(
+    monkeypatch: pytest.MonkeyPatch, engine: Engine, clients: Clients, settings: Settings
+) -> None:
+    names = ["xm_daily", "xm_price", "xm_generation"]
+    ran = _scripted(monkeypatch, {"xm_daily"})
+    results = run_all(engine, clients, settings, SINCE, TODAY, False, names)
+    assert ran == names
+    assert not any("skipped" in r.detail for r in results)
+
+
+def test_when_the_optional_xm_datasets_hang_the_required_ones_have_already_run(
+    monkeypatch: pytest.MonkeyPatch, engine: Engine, clients: Clients, settings: Settings
+) -> None:
+    ran = _scripted(monkeypatch, {"xm_market", "xm_contracts"})
+    results = run_all(engine, clients, settings, SINCE, TODAY, False)
+    by_name = {r.dataset: r for r in results}
+    assert "skipped" in by_name["xm_regional"].detail
+    assert ran.index("xm_market") > ran.index("xm_mix")  # the required XM datasets come first
+    failed = {r.dataset for r in results if not r.ok}
+    assert failed <= OPTIONAL_DATASETS  # so the run still trains and publishes
+    assert {"weather", "weather_forecast", "oni"} <= set(ran)
+
+
+def test_the_limits_of_the_settings_are_enforced() -> None:
+    with pytest.raises(ValueError, match="xm_timeouts_before_skip"):
+        Settings(_env_file=None, xm_timeouts_before_skip=0)  # type: ignore[call-arg]
+    with pytest.raises(ValueError, match="weather_forecast_ready_hour"):
+        Settings(_env_file=None, weather_forecast_ready_hour=25)  # type: ignore[call-arg]

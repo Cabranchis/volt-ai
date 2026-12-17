@@ -34,6 +34,23 @@ class Settings(BaseSettings):
             "included. A backfill and the first load of a dataset have no limit."
         ),
     )
+    xm_timeouts_before_skip: int = Field(
+        default=2,
+        ge=1,
+        description=(
+            "XM datasets that may run out of time in a row before the rest of the XM datasets "
+            "are skipped: XM is hanging, and each one would wait its whole budget."
+        ),
+    )
+    weather_forecast_ready_hour: int = Field(
+        default=7,
+        ge=0,
+        le=24,
+        description=(
+            "Bogota hour from which an Open-Meteo forecast missing only its last day counts as a "
+            "failure. Before it, the last day is not published yet and the run just waits."
+        ),
+    )
     history_start: str = "2018-01-01"
     hourly_retention_days: int = 90
     revision_window_days: int = 7

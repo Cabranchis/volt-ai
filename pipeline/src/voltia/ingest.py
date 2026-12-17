@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import structlog
@@ -20,10 +21,17 @@ from voltia.schemas import (
     validate_weather_forecast,
 )
 from voltia.sources.oni import OniClient
-from voltia.sources.openmeteo import OpenMeteoClient
+from voltia.sources.openmeteo import ForecastNotFinishedError, OpenMeteoClient
 from voltia.sources.xm import MAX_WINDOW_DAYS, XMClient
 
 log = structlog.get_logger()
+
+BOGOTA = ZoneInfo("America/Bogota")
+
+
+def _bogota_now() -> datetime:
+    return datetime.now(BOGOTA)
+
 
 XM_DAILY_METRICS = {
     "DemaSIN": "demand_kwh",
@@ -163,6 +171,9 @@ class Batch:
     catalog: pd.DataFrame | None = None
     # Weather forecasts issued today, archived as first issued (not a daily series).
     weather_forecast: pd.DataFrame | None = None
+    # Set when the source is not ready yet and nothing is wrong: the run stores nothing, is not a
+    # failure, and the next run tries again. The text says what is awaited.
+    deferred: str | None = None
 
     @property
     def is_empty(self) -> bool:
@@ -455,8 +466,19 @@ def fetch_xm_mix(c: Clients, s: Settings, start: date, end: date, today: date) -
 
 def fetch_weather_forecast(c: Clients, s: Settings, start: date, end: date, today: date) -> Batch:
     """The 16-day forecast issued today. It cannot be fetched for past days, so start and end are
-    ignored; the dataset keeps what each day's run archives."""
-    return Batch(weather_forecast=c.meteo.forecast(today))
+    ignored; the dataset keeps what each day's run archives.
+
+    A forecast short only of its last day is not stored (the archive keeps the first complete one
+    of each date as a unit, so a short one would take the place of the complete one that comes a
+    few hours later). In the first hours of the Bogota day that is expected, so the run waits;
+    later in the day it is a failure.
+    """
+    try:
+        return Batch(weather_forecast=c.meteo.forecast(today))
+    except ForecastNotFinishedError as exc:
+        if _bogota_now().hour < s.weather_forecast_ready_hour:
+            return Batch(deferred=str(exc))
+        raise
 
 
 def fetch_weather(c: Clients, s: Settings, start: date, end: date, today: date) -> Batch:
@@ -491,17 +513,31 @@ OPTIONAL_DATASETS = frozenset(
 )
 
 DATASETS: dict[str, Fetcher] = {
+    # The XM datasets the run cannot do without come first: if XM hangs, the datasets skipped by
+    # `run_all` are the optional ones and the run can still train and publish.
     "xm_daily": fetch_xm_daily,
     "xm_price": fetch_xm_price,
+    "xm_generation": fetch_xm_generation,
+    "xm_mix": fetch_xm_mix,
     "xm_market": fetch_xm_market,
     "xm_contracts": fetch_xm_contracts,
     "xm_regional": fetch_xm_regional,
-    "xm_generation": fetch_xm_generation,
-    "xm_mix": fetch_xm_mix,
     "weather": fetch_weather,
     "weather_forecast": fetch_weather_forecast,
     "oni": fetch_oni,
 }
+
+
+def _check_batch(engine: Engine, name: str, last: date | None, batch: Batch) -> Result | None:
+    """A batch that waits is recorded and ends the dataset's run; an empty one fails."""
+    if batch.deferred is not None:
+        note = f"waiting, not stored yet: {batch.deferred}"
+        db.log_ingest(engine, name, last, "ok", note[:500])
+        log.info("ingest.deferred", dataset=name, reason=batch.deferred)
+        return Result(name, True, 0, last, note)
+    if batch.is_empty:
+        raise BatchValidationError("the source returned no data for the requested range")
+    return None
 
 
 def run_dataset(
@@ -531,8 +567,9 @@ def run_dataset(
         clients.xm.start_budget(settings.xm_dataset_budget_s * windows)
     try:
         batch = DATASETS[name](clients, settings, start, end, today)
-        if batch.is_empty:
-            raise BatchValidationError("the source returned no data for the requested range")
+        waiting = _check_batch(engine, name, last, batch)
+        if waiting is not None:
+            return waiting
         guards = STEP_GUARDS.get(name, ())
         if guards and not batch.daily.empty:
             names = [n for g in guards for n in g.series]
@@ -600,4 +637,21 @@ def run_all(
     only: list[str] | None = None,
 ) -> list[Result]:
     names = only or list(DATASETS)
-    return [run_dataset(engine, clients, settings, n, since, today, full) for n in names]
+    results: list[Result] = []
+    xm_timeouts = 0
+    for name in names:
+        if name.startswith("xm_") and xm_timeouts >= settings.xm_timeouts_before_skip:
+            # XM is hanging: another dataset would wait its whole budget and the run would hit its
+            # time limit before the datasets that do not depend on XM.
+            detail = f"skipped: XM timed out in {xm_timeouts} datasets in a row earlier in this run"
+            db.log_ingest(engine, name, None, "error", detail)
+            log.error("ingest.skipped", dataset=name, error=detail)
+            results.append(Result(name, False, 0, db.get_last_day(engine, name), detail))
+            continue
+        result = run_dataset(engine, clients, settings, name, since, today, full)
+        if name.startswith("xm_"):
+            # In a row: a dataset that answers shows XM is up, and a slow one is not an outage.
+            timed_out = not result.ok and "timed out" in result.detail
+            xm_timeouts = xm_timeouts + 1 if timed_out else 0
+        results.append(result)
+    return results
