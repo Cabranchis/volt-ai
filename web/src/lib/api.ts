@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { clientKeyFor, getRateLimiter } from "@/lib/ai/ratelimit";
+import { clientKeyFor, getRateLimiter, type RateLimiter } from "@/lib/ai/ratelimit";
 import { dataSourceKind } from "@/lib/data/repository";
 
 const API_LIMIT = 60;
@@ -18,10 +18,11 @@ export async function limitClient(
   request: NextRequest,
   scope: string,
   limit: number = API_LIMIT,
+  limiter?: RateLimiter,
 ): Promise<Response | null> {
   try {
     const key = await clientKeyFor(request.headers);
-    const hit = await (await getRateLimiter()).hit(`api:${scope}:${key}`, limit, API_WINDOW_SEC);
+    const hit = await (limiter ?? (await getRateLimiter())).hit(`api:${scope}:${key}`, limit, API_WINDOW_SEC);
     if (hit.allowed) return null;
     const response = problem(429, "Too many requests", `At most ${limit} requests per minute.`);
     response.headers.set("Retry-After", String(hit.retryAfterSec));

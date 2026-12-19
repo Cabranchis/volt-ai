@@ -1,8 +1,49 @@
+import { unstable_rethrow } from "next/navigation";
 import type { NextRequest } from "next/server";
+import { createMemoryLimiter } from "@/lib/ai/ratelimit";
 import { FIXED_ENDPOINT_LIMIT, jsonResponse, limitClient } from "@/lib/api";
 import { getHealth, getTrackRecord } from "@/lib/data";
-import { assessHealth, failureReason } from "@/lib/health";
+import { assessHealth, failureReason, type HealthAssessment } from "@/lib/health";
 import { assessLiveRecord } from "@/lib/live-watch";
+
+/**
+ * A monitor asks every few minutes, and a database that is asked that often never goes to sleep:
+ * it spends its monthly compute allowance and then refuses every connection. So the CDN answers for
+ * half an hour, and the limiter counts in memory instead of writing a row per request.
+ */
+const CACHE_SECONDS = 1800;
+/** Shorter when the database does not answer, so a recovery shows soon. */
+const UNREACHABLE_CACHE_SECONDS = 300;
+
+const limiter = createMemoryLimiter();
+
+function healthResponse(body: unknown, seconds: number): Response {
+  const response = jsonResponse(body);
+  response.headers.set("Cache-Control", `public, s-maxage=${seconds}`);
+  return response;
+}
+
+/** The same keys as a normal answer, with nothing to report but the outage. */
+function unreachable(): Response {
+  const assessment: HealthAssessment = {
+    status: "degraded",
+    reasons: ["database_unreachable"],
+    ages: { dataDays: null, modelDays: null, forecastDays: null },
+  };
+  return healthResponse(
+    {
+      ...assessment,
+      liveRecord: null,
+      source: "postgres",
+      generatedAt: new Date().toISOString(),
+      series: [],
+      model: { trainedAt: null },
+      forecast: { issuedAt: null },
+      datasets: [],
+    },
+    UNREACHABLE_CACHE_SECONDS,
+  );
+}
 
 /**
  * The live record is advice. A failure reading it must not take the health answer down with it,
@@ -21,7 +62,8 @@ async function readLiveRecord() {
 /**
  * Freshness per dataset and per series, and whether the platform is `ok`, `stale` (nothing failed
  * but the data or the forecast is older than the pipeline leaves it) or `degraded` (something is
- * broken now). The answer is always HTTP 200: a monitor reads the `status` word. Failure texts from
+ * broken now). The answer is always HTTP 200, also when the database does not answer: a monitor reads
+ * the `status` word. Failure texts from
  * the pipeline are reduced to a reason code; they are not published.
  *
  * `liveRecord` says whether the band of each forecast covers what happened over the 28 days ending
@@ -29,12 +71,21 @@ async function readLiveRecord() {
  * for the watchdog and does not change `status`.
  */
 export async function GET(request: NextRequest) {
-  const limited = await limitClient(request, "health", FIXED_ENDPOINT_LIMIT);
+  const limited = await limitClient(request, "health", FIXED_ENDPOINT_LIMIT, limiter);
   if (limited) return limited;
-  const [health, liveRecord] = await Promise.all([getHealth(), readLiveRecord()]);
+  let health;
+  try {
+    health = await getHealth();
+  } catch (error) {
+    // Next's own control-flow errors are not an outage.
+    unstable_rethrow(error);
+    console.error("health: the database did not answer", error);
+    return unreachable();
+  }
+  const liveRecord = await readLiveRecord();
   const assessment = assessHealth(health);
   const { datasets, ...rest } = health;
-  return jsonResponse(
+  return healthResponse(
     {
       status: assessment.status,
       reasons: assessment.reasons,
@@ -46,6 +97,6 @@ export async function GET(request: NextRequest) {
         reason: d.status === "error" ? failureReason(detail) : null,
       })),
     },
-    { cache: false },
+    CACHE_SECONDS,
   );
 }

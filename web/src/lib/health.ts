@@ -3,7 +3,7 @@ import type { Health } from "@/lib/data/types";
 /**
  * What the health endpoint says about the platform, decided from the stored facts.
  *
- * - `degraded`: something is broken now: a dataset failed to load, there is no record of any
+ * - `degraded`: something is broken now: the database does not answer, a dataset failed to load, there is no record of any
  *   dataset or model, or production is serving the bundled snapshot instead of the database.
  * - `stale`: nothing failed, but the data or the forecast is older than the pipeline would leave it:
  *   the pipeline stopped (or was stopped by the publication gate) and nobody has fixed it yet.
@@ -23,6 +23,8 @@ const TARGET_SERIES = ["demand_kwh", "price_mean_cop_kwh"] as const;
 const DAY_MS = 86_400_000;
 
 export type HealthReason =
+  | "database_unreachable"
+  | "database_unreachable"
   | "dataset_error"
   | "optional_dataset_error"
   | "optional_dataset_stale"

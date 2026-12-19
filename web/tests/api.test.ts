@@ -89,7 +89,9 @@ describe("GET /api/v1/anomalies", () => {
 
 describe("GET /api/v1/health", () => {
   it("reports freshness per series and says where the data comes from", async () => {
-    const body = await (await health(get("/api/v1/health"))).json();
+    const res = await health(get("/api/v1/health"));
+    expect(res.headers.get("cache-control")).toBe("public, s-maxage=1800");
+    const body = await res.json();
     expect(body.source).toBe("fixtures");
     expect(["ok", "stale", "degraded"]).toContain(body.status);
     expect(Array.isArray(body.reasons)).toBe(true);

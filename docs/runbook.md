@@ -65,10 +65,14 @@ The `Watchdog` workflow reads `/api/v1/health` every day at 13:45 UTC (twice, te
 It does not cover GitHub itself: if scheduled workflows are disabled (no repository activity for 60 days) the watchdog stops too. Set up one outside monitor once:
 
 1. Create a free account at uptimerobot.com.
-2. Add a monitor of type **Keyword**, URL `https://<site>/api/v1/health`, keyword `{"status":"ok"` (with the opening brace: every dataset in the list has its own `"status":"ok"`, which would match even when the platform is `stale`), alert when the keyword does **not** exist, interval 5 minutes.
+2. Add a monitor of type **Keyword**, URL `https://<site>/api/v1/health`, keyword `{"status":"ok"` (with the opening brace: every dataset in the list has its own `"status":"ok"`, which would match even when the platform is `stale`), alert when the keyword does **not** exist, interval 30 minutes. A shorter interval does not warn sooner (the answer is cached for 30 minutes) and every read that reaches the database keeps it awake.
 3. Add your email as the alert contact.
 
 The top-level status is the first key of the answer, so that keyword is absent for `stale` and `degraded` too: the monitor also tells you when the data or the forecast is old. An optional dataset (weather, ONI, market, contracts, regional) that fails once does not change the status; only a long silence does.
+
+## The database refuses connections
+
+`GET /api/v1/health` answers `degraded` with `database_unreachable`, the other endpoints answer 500 and the daily run fails at "Migrate". The answer can lag the outage by up to about 90 minutes, because cached copies are served first. Open the Neon console and read which limit was reached (compute hours or data transfer) and when the period starts again. If it is compute, look for what reads it: each read after a pause keeps it awake for 5 minutes, and anything that reads more often than that never lets it sleep.
 
 ## The live record is off target
 
