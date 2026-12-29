@@ -47,7 +47,7 @@ from voltia.models.backtest import (
     select_origins,
     summarise,
 )
-from voltia.models.calibration import Offset, apply_offset
+from voltia.models.calibration import MIN_UPPER_SHARE, Offset, apply_offset
 from voltia.models.gbm import QUANTILES, GBMParams, predict_quantiles
 
 log = structlog.get_logger()
@@ -167,7 +167,10 @@ def train(
         "horizons": {name: spec.horizon for name, spec in targets.items()},
         "features": {name: m.features for name, m in models.items()},
         "oni_publication_lag_days": ONI_PUBLICATION_LAG_DAYS,
-        "calibration": "asymmetric CQR per horizon bucket, past out-of-sample scores only",
+        "calibration": (
+            "asymmetric CQR per horizon bucket, past out-of-sample scores only; "
+            f"upper half-width at least {MIN_UPPER_SHARE} of the lower one (log units)"
+        ),
         "versions": {pkg: version(pkg) for pkg in ("lightgbm", "statsmodels", "shap", "pandas")},
     }
     trained_at = trained_at or utcnow()

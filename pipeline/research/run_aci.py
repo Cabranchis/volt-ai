@@ -46,6 +46,10 @@ the misses themselves, which is different, but the same standard applies.
 
 Reads research/results/dense_raw_<target>.json (run_dense_raw.py). Writes
 research/results/aci_<target>.json. No database, no network.
+
+"Production" here is the calibration before 2026-12-29, which only clamped the P90 on the P50 (no
+floor for the upper side). The stored m90 come from it; rerunning run_dense_raw.py rewrites them with
+the floor, and the assert below then fails until `calibrate_aci` applies it too.
 """
 
 from __future__ import annotations

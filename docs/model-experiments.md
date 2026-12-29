@@ -356,3 +356,15 @@ Price: the same window shows two opposite regimes. Until 10 November the price w
 Is it unusual? Comparing with the 4-date windows of the dense backtest (a rough comparison: the windows are built differently), a coverage at or below the live one occurred in about 10 % of the price windows (0.68; the lowest was 0.55 in November 2024) and 7.5 % of the demand windows (0.615; the lowest was 0.48 in January 2024). It is the bad tail of what the backtest already showed.
 
 Conclusion: the evidence does not justify recalibrating either range, and the adaptive calibrations tested on 22 November did not help in the backtest. If the heat lasts, the window drops the easy first days and the demand coverage would approach 0.46 within one or two weeks, below the 0.55 of the alert; the Watchdog would then open its issue, which is the intended reading. The fix is an input, the forecast of the temperature and the rain, archived since late October and evaluated from 15 February 2027.
+
+## A floor for the upper side of the band (2026-12-29)
+
+Question: at 1 to 2 days ahead the price P90 sometimes sits on the P50. The raw upper quantile can be very close to the median and the conformal offset of the 1-3 day bucket is slightly negative, so the two together close the upper side. Candidates, on the saved raw quantiles of the dense backtest (151 scored dates, 1 to 3 days, nothing retrained; `uv run python research/run_upper_floor.py`, figures in `research/results/upper_floor.json`): A never shrinks the upper bound (`max(offset, 0)`); B keeps the upper half-width at least 25 % of the lower one. Conditions: the P90 pinball loss is not worse, coverage stays between 0.78 and 0.84, and narrow upper sides (below 1 % of the P50) disappear. The 25 % is a single fixed choice, not tuned, and there was no separate set of development dates.
+
+| Price, 1-3 days | P90 pinball | P10-P90 coverage | Upper side below 1 % of P50 |
+| --- | --- | --- | --- |
+| Before | 12.85 | 0.819 | 4.2 % |
+| A, never shrink | 12.63 | 0.830 | 2.2 % |
+| B, floor of 25 % | 12.83 | 0.828 | 0.0 % |
+
+B meets the three conditions; A does not remove the collapse. B is in `voltia.models.calibration.apply_offset`. It is a fix of how the band reads, not a gain in accuracy: the paired difference in P90 pinball is -0.025 (95 % block-bootstrap interval -0.23 to +0.19, blocks of 6 dates). The floor applies to every horizon and to the demand: at 4-7 days the price P90 pinball goes from 21.76 to 21.77 and at 8-14 days it stays at 35.68; over all horizons the price coverage moves from 0.848 to 0.850, the demand coverage stays at 0.809 and its P90 pinball changes by less than 0.01 %. At 1-7 days the demand keeps 0.5 % of rows with an upper side below 1 % of the P50. Tables saved before this date were calibrated without the floor: recalibrate their raw quantiles before comparing P90 pinball against them.

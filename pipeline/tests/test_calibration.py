@@ -33,6 +33,12 @@ def test_apply_offset_keeps_quantiles_ordered_even_when_shrinking() -> None:
     assert np.array_equal(out[:, 1], q[:, 1])
 
 
+def test_apply_offset_never_collapses_the_upper_band() -> None:
+    q = np.array([[1.0, 2.0, 2.001]])
+    out = apply_offset(q, Offset(upper=-0.5))
+    assert out[0, 2] == pytest.approx(2.25)
+
+
 def _rows(n_origins: int, rng: np.random.Generator) -> pd.DataFrame:
     """A miscalibrated model: the truth is N(0, 1) in log units, bounds are +-0.5."""
     origins = pd.date_range("2024-01-01", periods=n_origins, freq="10D")

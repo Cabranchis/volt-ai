@@ -12,6 +12,9 @@ from dataclasses import dataclass
 import numpy as np
 import numpy.typing as npt
 
+# Smallest upper half-width of the band, as a share of the lower one (docs/model-experiments.md).
+MIN_UPPER_SHARE = 0.25
+
 
 @dataclass(frozen=True)
 class Offset:
@@ -51,8 +54,14 @@ def conformal_offset(
 
 
 def apply_offset(q: npt.ArrayLike, offset: Offset) -> np.ndarray:
-    """Shift columns 0 and 2 of q (n, 3) outwards and keep p10 <= p50 <= p90."""
+    """Shift columns 0 and 2 of q (n, 3) outwards and keep p10 <= p50 <= p90.
+
+    p90 also stays at least MIN_UPPER_SHARE of the lower half-width above p50, so a narrow raw
+    upper quantile and a negative offset cannot collapse the upper side onto the median while the
+    lower side is open.
+    """
     out = np.array(q, dtype=float, copy=True)
     out[:, 0] = np.minimum(out[:, 0] - offset.lower, out[:, 1])
-    out[:, 2] = np.maximum(out[:, 2] + offset.upper, out[:, 1])
+    floor = out[:, 1] + MIN_UPPER_SHARE * (out[:, 1] - out[:, 0])
+    out[:, 2] = np.maximum(out[:, 2] + offset.upper, floor)
     return out

@@ -88,7 +88,7 @@ The full list, with Spanish and English names, is in [`pipeline/src/voltia/featu
   - 400 rounds, learning rate 0.04, 15 leaves, at least 100 rows per leaf;
   - bagging 0.7, feature fraction 0.8, L2 1.0, 127 bins;
   - seed 20261024, 2 threads, deterministic mode.
-- **Interval calibration**: asymmetric conformalised quantile regression (CQR).
+- **Interval calibration**: asymmetric conformalised quantile regression (CQR). Since 2026-12-29 the upper half-width has a floor of 25 % of the lower one, so the P90 does not sit on the P50 unless the lower side is also closed; the results tables below come from a run before this floor.
   - The lower and upper bounds are shifted separately, in log units, by the ⌈(n+1)(1−α)⌉-th smallest past conformity score, with α = 0.10 per tail. The shift is computed per horizon bucket.
   - In the backtest an origin uses only scores from earlier origins whose outcomes were already observed on that origin's date.
   - Production forecasts use all backtest scores; every outcome among them precedes the training date.
