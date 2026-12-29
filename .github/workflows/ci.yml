@@ -39,10 +39,13 @@ jobs:
         run: uv run mypy src
       - name: Tests (no network, coverage gate in pyproject.toml)
         run: uv run pytest -q
+      # CVE-2026-92786 (LightGBM up to 4.7.0, no fixed version yet): a crafted text model can write out
+      # of bounds during SHAP. The only models loaded are the ones this pipeline trains and saves.
+      # Drop the exception when a fixed LightGBM is released.
       - name: Known vulnerabilities in the locked dependencies
         run: |
           uv export --frozen --no-dev --no-hashes --no-emit-project -o "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit -r "$RUNNER_TEMP/requirements.txt" --ignore-vuln CVE-2026-92786
 
   secrets:
     name: Secret scan (gitleaks, whole history)
