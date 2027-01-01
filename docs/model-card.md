@@ -18,7 +18,7 @@ Out of scope: hourly or intraday forecasts, regional prices, automated market bi
 | --- | --- | --- |
 | `demand_kwh` (target) | XM `DemaSIN` | kWh/day, 3,215 days; one missing day (2020-06-24) |
 | `price_mean_cop_kwh` (target) | XM `PrecBolsNaci` | Mean of the 24 hourly prices, COP/kWh, 65 to 2,499; heavily right-skewed |
-| Reservoirs, inflows | XM `PorcVoluUtilDiar`, `PorcApor` | Daily |
+| Reservoirs, inflows | XM `PorcVoluUtilDiar`, `PorcApor` | Daily. When XM does not publish `PorcApor`, computed from `AporEner` and the historical mean of that month (of the latest year that has it) |
 | Generation mix | XM `Gene` by resource | Thermal, solar and wind shares |
 | Weather | Open-Meteo, mean of Bogotá, Medellín, Cali and Barranquilla | Used only as lags known at the origin |
 | ONI | NOAA CPC | Monthly; used only 75 days after the month it is stored on (see Features) |

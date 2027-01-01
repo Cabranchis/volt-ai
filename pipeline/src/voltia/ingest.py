@@ -144,10 +144,18 @@ ANCHOR_MAX_AGE_DAYS = 31
 # run would reject the same days.
 REFERENCE_MAX_GAP_DAYS = 3
 
+# XM stopped returning these two on 2027-01-01 (for the days from 2026-11-01) while the inflows kept
+# coming. They are a ratio of the inflows to a monthly mean, so the model computes the missing
+# percentage (features.fill_inflows_pct) and demand and reservoirs do not wait for them.
+NOT_PUBLISHED = "not published: "
+OPTIONAL_SERIES: dict[str, tuple[str, ...]] = {
+    "xm_daily": ("inflows_pct", "inflows_hist_mean_kwh"),
+    "xm_regional": ("inflows_hist_mean_kwh",),  # per river
+}
 # What each dataset must bring in every batch. A renamed or empty field upstream yields no rows for
 # one series while the others load, and the dataset would still look current.
 REQUIRED_SERIES: dict[str, tuple[str, ...]] = {
-    "xm_daily": tuple(XM_DAILY_METRICS.values()),
+    "xm_daily": tuple(s for s in XM_DAILY_METRICS.values() if s not in OPTIONAL_SERIES["xm_daily"]),
     "xm_price": ("price_mean_cop_kwh", "price_max_cop_kwh"),
     "xm_generation": ("gen_total_kwh",),
     "xm_market": ("dispatch_cost", "scarcity_price", "turbined_m3", "reservoir_capacity_kwh"),
@@ -540,6 +548,28 @@ def _check_batch(engine: Engine, name: str, last: date | None, batch: Batch) -> 
     return None
 
 
+def _series_in(batch: Batch) -> set[str]:
+    """The names of the series and of the per-entity metrics a batch brought."""
+    daily = set() if batch.daily.empty else set(batch.daily["series"])
+    entities = batch.entities
+    return daily if entities is None or entities.empty else daily | set(entities["metric"])
+
+
+def _record_success(
+    engine: Engine, name: str, last_day: date, rows: int, window: str, absent: list[str]
+) -> Result:
+    """Log a run that stored its data; the detail is "ok", or what the source left out."""
+    note = f"{rows} rows from {window}"
+    detail = "ok"
+    if absent:
+        detail = f"{NOT_PUBLISHED}{', '.join(absent)}"
+        note = f"{note}; {detail}"
+        log.warning("ingest.series_not_published", dataset=name, series=absent)
+    db.log_ingest(engine, name, last_day, "ok", note)
+    log.info("ingest.ok", dataset=name, rows=rows, last_day=last_day.isoformat())
+    return Result(name, True, rows, last_day, detail)
+
+
 def run_dataset(
     engine: Engine,
     clients: Clients,
@@ -576,15 +606,18 @@ def run_dataset(
             anchors = db.last_values(engine, names, start, ANCHOR_MAX_AGE_DAYS)
             batch = guard_steps(batch, guards, anchors)
         required = REQUIRED_SERIES.get(name, ())
+        present = _series_in(batch)
+        absent = [n for n in OPTIONAL_SERIES.get(name, ()) if n not in present]
         if required:
-            present = set(batch.daily["series"]) if not batch.daily.empty else set()
             missing = [n for n in required if n not in present]
             if missing:
                 raise BatchValidationError(f"series missing from the batch: {', '.join(missing)}")
         days = []
         rows = 0
         if not batch.daily.empty:
-            daily = validate_daily(batch.daily, continuous=batch.continuous, latest=end)
+            daily = validate_daily(
+                batch.daily, batch.continuous, end, may_have_gaps=OPTIONAL_SERIES.get(name, ())
+            )
             rows += db.upsert_series_daily(engine, daily)
             days.append(newest_day_of(daily, required))
         if batch.entities is not None and not batch.entities.empty:
@@ -601,9 +634,7 @@ def run_dataset(
             rows += db.upsert_series_hourly(engine, validate_hourly(batch.hourly))
         db.prune_hourly(engine, today, settings.hourly_retention_days)
         last_day = pd.Timestamp(max(days)).date()
-        db.log_ingest(engine, name, last_day, "ok", f"{rows} rows from {start} to {end}")
-        log.info("ingest.ok", dataset=name, rows=rows, last_day=last_day.isoformat())
-        return Result(name, True, rows, last_day, "ok")
+        return _record_success(engine, name, last_day, rows, f"{start} to {end}", absent)
     except Exception as exc:
         db.log_ingest(engine, name, None, "error", f"{type(exc).__name__}: {exc}"[:500])
         log.error("ingest.failed", dataset=name, error=str(exc))

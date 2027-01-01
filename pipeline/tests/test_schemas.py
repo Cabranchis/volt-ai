@@ -43,6 +43,13 @@ def test_duplicates_are_rejected() -> None:
         validate_daily(frame)
 
 
+def test_a_series_that_may_have_gaps_does_not_reject_the_batch() -> None:
+    frame = _daily("inflows_pct", [0.4] * 8).iloc[[0, 7]]
+    assert len(validate_daily(frame, may_have_gaps=("inflows_pct",))) == 2
+    with pytest.raises(BatchValidationError, match="gap"):
+        validate_daily(frame)
+
+
 def test_long_gap_is_rejected_but_short_gap_is_not() -> None:
     base = _daily("demand_kwh", [2.4e8])
     short = pd.concat([base, _daily("demand_kwh", [2.4e8], start="2026-10-04")])  # 2 missing days

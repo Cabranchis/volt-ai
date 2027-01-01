@@ -17,6 +17,7 @@ from voltia.features import (
     days_known_past_origin,
     feature_names,
     feature_table,
+    fill_inflows_pct,
     log_positive,
     oni_known,
 )
@@ -196,3 +197,59 @@ def test_missing_market_series_leave_nan_features_not_errors(history: pd.DataFra
     assert rows["dc_target_rel"].isna().all()
     assert rows["contract_rel"].isna().all()
     assert rows["level_last_rel"].notna().all()
+
+
+def _inflows(days: list[str], pct: list[float], mean: list[float]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"inflows_pct": pct, "inflows_kwh": 50.0, "inflows_hist_mean_kwh": mean},
+        index=pd.DatetimeIndex(days),
+    )
+
+
+def test_a_missing_inflows_percentage_uses_the_mean_of_the_same_month() -> None:
+    nan = np.nan
+    frame = _inflows(["2026-12-30", "2026-12-31"], [0.5, nan], [100.0, nan])
+    assert fill_inflows_pct(frame)["inflows_pct"].tolist() == [0.5, 0.5]
+
+
+def test_a_month_without_a_mean_uses_the_one_of_the_year_before_never_a_later_day() -> None:
+    nan = np.nan
+    frame = _inflows(
+        ["2026-01-01", "2026-12-31", "2027-01-01", "2027-01-02"],
+        [0.4, 0.5, nan, nan],
+        [125.0, 100.0, nan, 200.0],
+    )
+    filled = fill_inflows_pct(frame)["inflows_pct"]
+    assert filled.tolist() == [0.4, 0.5, 50.0 / 125.0, 50.0 / 200.0]
+
+
+def test_the_mean_of_an_older_year_serves_when_the_year_before_has_none() -> None:
+    days = pd.date_range("2026-01-31", "2028-01-31", freq="D")
+    frame = pd.DataFrame(
+        {"inflows_pct": np.nan, "inflows_kwh": 50.0, "inflows_hist_mean_kwh": np.nan}, index=days
+    )
+    frame.loc["2026-01-31", "inflows_hist_mean_kwh"] = 100.0
+    assert fill_inflows_pct(frame).loc["2028-01-31", "inflows_pct"] == 0.5
+
+
+@pytest.mark.parametrize("column", ["inflows_kwh", "inflows_hist_mean_kwh"])
+def test_a_filled_percentage_reads_nothing_unpublished(history: pd.DataFrame, column: str) -> None:
+    gaps = history.copy()
+    gaps.loc["2024-05-01":, "inflows_pct"] = np.nan
+    assert_ignores_unpublished(gaps, pd.Timestamp("2024-06-12"), "price_mean_cop_kwh", column)
+
+
+def test_published_percentages_are_left_as_they_are(history: pd.DataFrame) -> None:
+    assert fill_inflows_pct(history) is history
+
+
+def test_the_filled_percentage_reaches_the_features(history: pd.DataFrame) -> None:
+    gaps = history.copy()
+    gaps.loc[gaps.index[-40] :, ["inflows_pct", "inflows_hist_mean_kwh"]] = np.nan
+    origin = gaps.index[-SETTLE_LAG_DAYS - 1]
+    horizons = TARGETS["price_mean_cop_kwh"].horizons
+    columns = ["inflows_pct_mean7", "inflows_pct_mean30", "inflows_now_chg"]
+    expected = build_features(history, origin, horizons, "price_mean_cop_kwh")[columns]
+    filled = build_features(gaps, origin, horizons, "price_mean_cop_kwh")[columns]
+    # the fixture's mean is constant, so the filled value equals the published one
+    pd.testing.assert_frame_equal(filled, expected)

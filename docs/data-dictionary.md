@@ -12,8 +12,8 @@ All daily values live in `series_daily (series, day, value)`; hourly values in `
 | `reservoir_pct` | Useful reservoir volume, system | fraction 0..1 | XM `PorcVoluUtilDiar` | |
 | `reservoir_kwh` | Useful reservoir volume, system | kWh of energy | XM `VoluUtilDiarEner` | |
 | `inflows_kwh` | Hydrological inflows, system | kWh/day | XM `AporEner` | |
-| `inflows_pct` | Inflows relative to the historical mean | ratio (1.0 = mean) | XM `PorcApor` | Can exceed 1 |
-| `inflows_hist_mean_kwh` | Historical mean inflows for that day | kWh/day | XM `AporEnerMediHist` | |
+| `inflows_pct` | Inflows relative to the historical mean | ratio (1.0 = mean) | XM `PorcApor` | Can exceed 1. Not required: when XM does not publish it, the model computes it from `inflows_kwh` and the monthly historical mean, without storing it |
+| `inflows_hist_mean_kwh` | Historical mean inflows for that day | kWh/day | XM `AporEnerMediHist` | Not required: XM stopped publishing it on 2027-01-01 for the days from 2026-11-01 |
 | `gen_total_kwh` | Total generation, system | kWh/day | XM `Gene` (Sistema) | Only complete 24-hour days |
 | `gen_hydro_kwh` | Generation by hydro plants | kWh/day | XM `Gene` (Recurso) + `ListadoRecursos` | |
 | `gen_thermal_kwh` | Generation by thermal plants | kWh/day | same | |

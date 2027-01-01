@@ -838,6 +838,28 @@ def test_a_missing_series_fails_the_batch_and_keeps_last_day(
     assert db.read_series(engine).empty
 
 
+class _NoHistoricalMeanXM(_HydroXM):
+    """XM answers with no rows for the historical mean and the percentage of it (2027-01-01)."""
+
+    def daily_system(self, metric: str, start: date, end: date) -> pd.DataFrame:
+        if XM_DAILY_METRICS[metric] in ("inflows_pct", "inflows_hist_mean_kwh"):
+            return pd.DataFrame({"day": pd.to_datetime([]), "value": []})
+        return super().daily_system(metric, start, end)
+
+
+def test_demand_and_reservoirs_load_without_the_historical_inflows(
+    engine: Engine, settings: Settings
+) -> None:
+    clients = Clients(_NoHistoricalMeanXM(), None, None)  # type: ignore[arg-type]
+    after = date(2026, 11, 12)  # the day after the stub's last one
+    result = run_all(engine, clients, settings, SINCE, after, full=True, only=["xm_daily"])[0]
+    assert result.ok, result.detail
+    assert "not published: inflows_pct, inflows_hist_mean_kwh" in result.detail
+    stored = db.read_series(engine)
+    assert {"demand_kwh", "inflows_kwh", "reservoir_pct", "reservoir_kwh"} <= set(stored.columns)
+    assert "inflows_pct" not in stored.columns
+
+
 def test_last_day_is_the_newest_day_every_required_series_has() -> None:
     daily = pd.concat(
         [_daily({"demand_kwh": [2.4e8] * 3}), _daily({"reservoir_pct": [0.7] * 4})],

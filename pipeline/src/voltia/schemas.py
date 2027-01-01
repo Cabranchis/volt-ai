@@ -139,12 +139,16 @@ def _run(schema: pa.DataFrameSchema, frame: pd.DataFrame, keys: list[str]) -> pd
 
 
 def validate_daily(
-    frame: pd.DataFrame, continuous: bool = True, latest: date | None = None
+    frame: pd.DataFrame,
+    continuous: bool = True,
+    latest: date | None = None,
+    may_have_gaps: tuple[str, ...] = (),
 ) -> pd.DataFrame:
     """Validate a long daily frame (series, day, value). Raises BatchValidationError.
 
     `latest` is the last day the batch asked for: a later day is a shifted or future date, and
-    the forecast origin would move to it.
+    the forecast origin would move to it. `may_have_gaps` names the series the source may leave
+    holes in; the others may not miss more than MAX_GAP_DAYS days in a row.
     """
     checked = _run(_DAILY, frame, ["series", "day"])
     if latest is not None:
@@ -157,7 +161,7 @@ def validate_daily(
     if continuous:
         for name, group in checked.groupby("series"):
             gap = longest_gap(group["day"])
-            if gap > MAX_GAP_DAYS:
+            if gap > MAX_GAP_DAYS and name not in may_have_gaps:
                 raise BatchValidationError(f"{name}: gap of {gap} consecutive missing days")
     return checked
 

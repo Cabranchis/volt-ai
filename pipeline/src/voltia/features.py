@@ -37,6 +37,8 @@ PUBLICATION_LAG_DAYS: dict[str, int] = {
     "reservoir_kwh": 1,
     "reservoir_capacity_kwh": 1,
     "inflows_pct": 1,
+    "inflows_kwh": 1,  # the two the percentage is computed from (fill_inflows_pct)
+    "inflows_hist_mean_kwh": 1,
     "spill_kwh": 1,
     "turbined_m3": 1,
     "scarcity_price": 3,
@@ -237,6 +239,29 @@ def _col(hist: pd.DataFrame, name: str) -> pd.Series:
     return pd.Series(np.nan, index=hist.index)
 
 
+def fill_inflows_pct(hist: pd.DataFrame) -> pd.DataFrame:
+    """`hist` with the inflows percentage XM did not publish computed from the inflows.
+
+    The percentage is the inflows divided by XM's historical mean, which holds one value through
+    most months (in the others the result is an approximation). XM can stop publishing both while
+    the inflows keep coming (2027-01-01, for the days from 2026-11-01). A missing day takes the
+    latest earlier mean of its calendar month, of that year or else of an older one, so no day reads
+    a later one. Published percentages are not touched, and nothing is stored. `hist` must be a
+    complete daily frame.
+    """
+    pct, inflows = _col(hist, "inflows_pct"), _col(hist, "inflows_kwh")
+    gap = pct.isna() & inflows.notna()
+    if not gap.any():
+        return hist
+    mean = _col(hist, "inflows_hist_mean_kwh")
+    mean = mean.where(mean > 0)
+    # the latest earlier value of the same calendar month, of this year or of an older one
+    known = mean.groupby(pd.DatetimeIndex(hist.index).month).ffill()
+    frame = hist.copy()
+    frame["inflows_pct"] = pct.where(~gap, inflows / known)
+    return frame
+
+
 def log_positive(series: pd.Series) -> pd.Series:
     """Natural log, NaN where the value is missing or not positive."""
     values = series.astype(float)
@@ -400,7 +425,7 @@ def feature_table(
     Every rolling window ends at the origin, so a row never sees days after its origin.
     """
     columns = [*META_COLUMNS, *feature_names(target)]
-    hist = complete_daily(history)
+    hist = fill_inflows_pct(complete_daily(history))
     base = origin_features(hist, target)
     ref_all = base["ref_log"]
     y = log_positive(hist[target])

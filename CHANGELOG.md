@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Fixed
+- XM stopped returning `PorcApor` and `AporEnerMediHist` (2027-01-01, for the days from 2026-11-01), which made the whole daily batch fail and froze demand and reservoirs. Both are no longer required; the run shows a warning when they are missing, and the model computes the missing inflows percentage from the inflows and the monthly historical mean (of the same calendar month, from the latest year that has it). Holes in these series do not reject the batch. Nothing estimated is stored.
+
 ### Added
 - The chart of the error by days ahead on the Models page draws "repeat the last price" too (price only), as a dash-dot line with its legend entry.
 - Three more price and demand experiments, all negative and recorded in `docs/model-experiments.md` (production is unchanged): a fixed-weight blend of the model, ETS and the last price (whole-horizon MASE +0.004 and -0.001 against the model, intervals that include zero), the exchange rate and Brent as features (+0.006 and +0.030 against 1.504), and adaptive conformal inference for the band (no variant improves the weak windows). XM has no maintenance or forecast metrics and wholesale gas has no daily machine-readable source.

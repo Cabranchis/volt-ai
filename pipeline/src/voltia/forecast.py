@@ -32,6 +32,7 @@ from voltia.features import (
     build_features,
     complete_daily,
     days_known_past_origin,
+    fill_inflows_pct,
 )
 from voltia.models.backtest import (
     BacktestConfig,
@@ -206,10 +207,12 @@ def forecast_target(
         if last is None:
             raise ValueError(f"no data for {spec.name}")
         origin = pd.Timestamp(str(last))
+    read = fill_inflows_pct(complete_daily(history))
     for series in PUBLICATION_LAG_DAYS:
-        if series not in history.columns:
+        # XM may not publish the historical mean; the percentage computed without it is checked
+        if series not in read.columns or series == "inflows_hist_mean_kwh":
             continue
-        newest = history[series].last_valid_index()
+        newest = read[series].last_valid_index()
         needed = origin + pd.Timedelta(days=days_known_past_origin(series))
         if spec.name == "price_mean_cop_kwh" and (
             newest is None or pd.Timestamp(str(newest)) < needed

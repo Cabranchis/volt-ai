@@ -27,6 +27,7 @@ from voltia.forecast import train as train_models
 from voltia.gates import GateError, check_forecasts, check_freshness, check_metrics, enforce
 from voltia.ingest import (
     DATASETS,
+    NOT_PUBLISHED,
     OPTIONAL_DATASETS,
     Clients,
     Result,
@@ -78,6 +79,8 @@ def _report(results: list[Result]) -> None:
         if not r.ok and r.dataset in OPTIONAL_DATASETS:
             # GitHub Actions shows this on the run summary; the job itself still succeeds.
             typer.echo(f"::warning::optional dataset {r.dataset} failed: {r.detail}")
+        elif r.ok and r.detail.startswith(NOT_PUBLISHED):
+            typer.echo(f"::warning::{r.dataset}: {r.detail}")
     if any(not r.ok and r.dataset not in OPTIONAL_DATASETS for r in results):
         raise typer.Exit(code=1)
 

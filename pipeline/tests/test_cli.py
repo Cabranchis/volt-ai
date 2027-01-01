@@ -69,6 +69,13 @@ def test_a_failing_market_dataset_does_not_fail_the_run() -> None:
         _report([Result("xm_price", False, 0, None, "boom"), market])
 
 
+def test_a_series_the_source_left_out_is_shown_on_the_run(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _report([Result("xm_daily", True, 5, None, "not published: inflows_pct")])
+    assert "::warning::xm_daily: not published: inflows_pct" in capsys.readouterr().out
+
+
 def test_archive_writes_each_table_and_a_manifest(tmp_path: Path, local_db: Path) -> None:
     out = tmp_path / "backup"
     runner.invoke(app, ["migrate"])
